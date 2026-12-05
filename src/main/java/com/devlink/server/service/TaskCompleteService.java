@@ -53,11 +53,15 @@ public class TaskCompleteService {
         // 팀 Context 갱신 신호도 같은 트랜잭션에 남긴다.
         teamContextOutbox.enqueue(task, completion);
 
-    	return new TaskCompleteResponse(
+    	TaskCompleteResponse response = new TaskCompleteResponse(
     			task.getId(),
     			task.getStatus(),
     			task.getVersion(),
     			task.getCompletedAt());
+        // 응답을 만든 뒤 최근 활동 시각을 갱신한다. (갱신 쿼리가 flush를 앞당겨 응답 값이 달라지지 않도록)
+        taskRepository.touchLastActivity(task.getId(), completion.activityAt());
+
+    	return response;
 
     }
 

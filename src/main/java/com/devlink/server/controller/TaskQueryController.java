@@ -3,6 +3,9 @@ package com.devlink.server.controller;
 import com.devlink.server.common.ApiResponse;
 import com.devlink.server.domain.UserPrincipal;
 import com.devlink.server.dto.task.WebTaskListRequest;
+import com.devlink.server.dto.task.WebTaskCountResponse;
+import com.devlink.server.dto.task.WebTaskRecentRequest;
+import com.devlink.server.dto.task.WebTaskRecentResponse;
 import com.devlink.server.dto.task.TaskEventListRequest;
 import com.devlink.server.dto.task.TaskEventListResponse;
 import com.devlink.server.dto.task.TaskDetailResponse;
@@ -56,6 +59,27 @@ public class TaskQueryController {
     	return ResponseEntity.ok(ApiResponse.success(response));
     }
     
+    // 최근 활동순 커서 목록. 웹 화면의 작업 목록이 사용한다.
+    @GetMapping("/web/teams/{teamId}/tasks/recent")
+    public ResponseEntity<ApiResponse<WebTaskRecentResponse>> getRecentWebTasks(
+    		@PathVariable @Positive Long teamId,
+    		@AuthenticationPrincipal UserPrincipal user,
+    		@Valid @ModelAttribute WebTaskRecentRequest request){
+    	WebTaskRecentResponse response = taskQueryService.getRecentWebTasks(teamId, user, request);
+
+    	return ResponseEntity.ok(ApiResponse.success(response));
+    }
+
+    @GetMapping("/web/teams/{teamId}/tasks/counts")
+    public ResponseEntity<ApiResponse<WebTaskCountResponse>> getWebTaskCounts(
+    		@PathVariable @Positive Long teamId,
+    		@AuthenticationPrincipal UserPrincipal user){
+    	WebTaskCountResponse response = taskQueryService.getWebTaskCounts(teamId, user);
+
+    	return ResponseEntity.ok(ApiResponse.success(response));
+    }
+
+    // 생성순 페이지 목록. 이전 버전 웹 화면과의 호환을 위해 유지한다.
     @GetMapping("/web/teams/{teamId}/tasks")
     public ResponseEntity<ApiResponse<TaskListResponse>> getWebTasks(
     		@PathVariable @Positive Long teamId,

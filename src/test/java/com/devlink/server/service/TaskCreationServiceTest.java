@@ -49,6 +49,7 @@ class TaskCreationServiceTest {
         when(task.getStatus()).thenReturn(TaskStatus.PENDING);
         when(tasks.save(any(Task.class))).thenReturn(task);
         when(tasks.findByIdForUpdate(7L)).thenReturn(Optional.of(task));
+        when(history.save(any(TaskEvent.class))).thenAnswer(invocation -> invocation.getArgument(0));
         when(routing.sendTask(7L)).thenReturn(new TaskRoutingResult(
                 7L, TaskRoutingResult.Status.ACK_IN_PROGRESS, null, null));
 
