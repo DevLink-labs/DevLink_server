@@ -41,7 +41,7 @@
 | 상태·완료 | `PATCH /api/v1/tasks/{taskId}/status`, `POST /api/v1/tasks/{taskId}/complete` |
 | 질문·답변 | `POST /api/v1/tasks/{taskId}/questions`, `POST /api/v1/tasks/{taskId}/answers` |
 | Agent 작업 조회 | `/api/v1/teams/{teamId}/tasks`, `/api/v1/tasks/{taskId}`, `/api/v1/tasks/{taskId}/events` |
-| 웹 작업 조회 | `/api/v1/web/teams/{teamId}/tasks`, `/api/v1/web/teams/{teamId}/tasks/{taskId}`, `/api/v1/web/teams/{teamId}/tasks/{taskId}/events` |
+| 웹 작업 조회 | `/api/v1/web/teams/{teamId}/tasks/recent`(최근 활동순 커서 목록), `/api/v1/web/teams/{teamId}/tasks/counts`(상태별 개수), `/api/v1/web/teams/{teamId}/tasks`(생성순 페이지 목록, 이전 버전 호환), `/api/v1/web/teams/{teamId}/tasks/{taskId}`, `/api/v1/web/teams/{teamId}/tasks/{taskId}/events` |
 | 메시지 복구 | `GET /api/v1/agents/me/task-messages` |
 | 커밋·작업 파일 반영 | `POST /api/v1/teams/{teamId}/git/commits:batch`, `PUT /api/v1/teams/{teamId}/git/working-files/{repoKey}` |
 | 담당 Agent 추천 | `POST /api/v1/teams/{teamId}/agents/recommendations` |

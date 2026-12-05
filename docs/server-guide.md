@@ -41,7 +41,7 @@ User APIs use **session cookies + CSRF tokens**. Agent-only REST APIs and WebSoc
 | Status and completion | `PATCH /api/v1/tasks/{taskId}/status`, `POST /api/v1/tasks/{taskId}/complete` |
 | Questions and answers | `POST /api/v1/tasks/{taskId}/questions`, `POST /api/v1/tasks/{taskId}/answers` |
 | Agent task queries | `/api/v1/teams/{teamId}/tasks`, `/api/v1/tasks/{taskId}`, `/api/v1/tasks/{taskId}/events` |
-| Web task queries | `/api/v1/web/teams/{teamId}/tasks`, `/api/v1/web/teams/{teamId}/tasks/{taskId}`, `/api/v1/web/teams/{teamId}/tasks/{taskId}/events` |
+| Web task queries | `/api/v1/web/teams/{teamId}/tasks/recent` (cursor list ordered by recent activity), `/api/v1/web/teams/{teamId}/tasks/counts` (counts by status), `/api/v1/web/teams/{teamId}/tasks` (page list ordered by creation, kept for older clients), `/api/v1/web/teams/{teamId}/tasks/{taskId}`, `/api/v1/web/teams/{teamId}/tasks/{taskId}/events` |
 | Message recovery | `GET /api/v1/agents/me/task-messages` |
 | Commit and working-file ingestion | `POST /api/v1/teams/{teamId}/git/commits:batch`, `PUT /api/v1/teams/{teamId}/git/working-files/{repoKey}` |
 | Agent recommendations | `POST /api/v1/teams/{teamId}/agents/recommendations` |

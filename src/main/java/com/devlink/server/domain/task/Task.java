@@ -68,6 +68,11 @@ public class Task {
     @Column(name = "completed_at", length = 255, nullable = true)
     private LocalDateTime completedAt;
 
+    // 최근 활동 시각(웹 목록 정렬 기준). 엔티티 저장으로는 바꾸지 않고 TaskRepository.touchLastActivity로만 갱신한다.
+    // 질문·답변이 version을 올리지 않게 하고, 다른 변경의 엔티티 UPDATE가 이 값을 되돌리지 않게 하기 위함이다.
+    @Column(name = "last_activity_at", nullable = false, updatable = false)
+    private LocalDateTime lastActivityAt;
+
     public static Task create(String requestKey, Long teamId, Long requesterAgentId, Long requesterUserId, Long receiverAgentId, String prompt) {
         return create(requestKey, teamId, requesterAgentId, requesterUserId, receiverAgentId, prompt, null);
     }
@@ -152,6 +157,7 @@ public class Task {
     @PrePersist
     private void initializeTimestamp() {
         this.createdAt = LocalDateTime.now();
+        this.lastActivityAt = this.createdAt;
     }
 
     private static void requireValue(Object value, String field) {
