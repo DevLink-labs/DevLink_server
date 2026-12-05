@@ -5,6 +5,7 @@ import com.devlink.server.domain.UserPrincipal;
 import com.devlink.server.realtime.WebEventEntityListener.MembershipChanged;
 import com.devlink.server.realtime.WebEventEntityListener.TaskChanged;
 import java.io.IOException;
+import java.time.Duration;
 import java.util.List;
 import java.util.ArrayList;
 import org.junit.jupiter.api.BeforeEach;
@@ -35,7 +36,7 @@ class WebEventStreamServiceTest {
 
     @BeforeEach
     void setUp() {
-        streams = new WebEventStreamService(queries, Runnable::run, 1) {
+        streams = new WebEventStreamService(queries, Runnable::run, 1, Duration.ofMinutes(30)) {
             @Override SseEmitter createEmitter() { return emitter; }
         };
         session = new MockHttpSession();
@@ -106,7 +107,7 @@ class WebEventStreamServiceTest {
     @Test
     void oneConnectionDrainsEventsInSubmissionOrder() {
         var scheduled = new ArrayList<Runnable>();
-        var queued = new WebEventStreamService(queries, scheduled::add, 1) {
+        var queued = new WebEventStreamService(queries, scheduled::add, 1, Duration.ofMinutes(30)) {
             @Override SseEmitter createEmitter() { return emitter; }
         };
         queued.subscribe(new UserPrincipal(1), session);
@@ -122,7 +123,7 @@ class WebEventStreamServiceTest {
     @Test
     void aSlowConnectionHasABoundedQueueAndClosesOnOverflow() {
         var scheduled = new ArrayList<Runnable>();
-        var queued = new WebEventStreamService(queries, scheduled::add, 1) {
+        var queued = new WebEventStreamService(queries, scheduled::add, 1, Duration.ofMinutes(30)) {
             @Override SseEmitter createEmitter() { return emitter; }
         };
         queued.subscribe(new UserPrincipal(1), session);
@@ -130,5 +131,24 @@ class WebEventStreamServiceTest {
         verify(emitter).complete();
         scheduled.getFirst().run();
         verify(queries, never()).task(1, 10L, 1L);
+    }
+
+    @Test
+    void streamEndsBeforeTheSessionIdleTimeoutSoReconnectRenewsTheSession() {
+        // 연결 수명 = 세션 유휴 만료의 절반, 최대 30분
+        assertThat(WebEventStreamService.streamLifetime(Duration.ofMinutes(30))).isEqualTo(Duration.ofMinutes(15));
+        assertThat(WebEventStreamService.streamLifetime(Duration.ofMinutes(5))).isEqualTo(Duration.ofSeconds(150));
+        assertThat(WebEventStreamService.streamLifetime(Duration.ofMinutes(1))).isEqualTo(Duration.ofSeconds(30));
+        assertThat(WebEventStreamService.streamLifetime(Duration.ofHours(8))).isEqualTo(Duration.ofMinutes(30));
+        // 세션 만료가 없으면 최대 수명 사용
+        assertThat(WebEventStreamService.streamLifetime(Duration.ZERO)).isEqualTo(Duration.ofMinutes(30));
+        assertThat(WebEventStreamService.streamLifetime(Duration.ofMinutes(-1))).isEqualTo(Duration.ofMinutes(30));
+        assertThat(WebEventStreamService.streamLifetime(null)).isEqualTo(Duration.ofMinutes(30));
+    }
+
+    @Test
+    void emitterUsesTheStreamLifetimeDerivedFromTheSessionTimeout() {
+        var service = new WebEventStreamService(queries, Runnable::run, 1, Duration.ofMinutes(10));
+        assertThat(service.createEmitter().getTimeout()).isEqualTo(Duration.ofMinutes(5).toMillis());
     }
 }
