@@ -869,6 +869,105 @@ class TaskQueryIntegrationTest extends AbstractIntegrationTest {
         }
     }
 
+    @Test
+    void webRecentListPaginatesByRecentActivityWithCursor() throws Exception {
+        // 가장 먼저 만든 작업에 최근 활동이 생기면 목록 맨 앞으로 온다.
+        jdbc.update("update tasks set last_activity_at = ? where id = ?",
+                Timestamp.valueOf(BASE_TIME.plusHours(1)), taskIds.get("sentPending"));
+        try (HttpClient client = loggedInClient(owner)) {
+            JsonNode first = assertSuccess(webGet(client, team.getId(), "/recent?size=4"));
+            assertItems(first, "sentPending", "sameOwnerReceived", "sameOwnerSent", "selfPending");
+            assertThat(first.path("hasNext").asBoolean()).isTrue();
+            assertThat(first.has("totalElements")).isFalse();
+            assertTimestamp(findItem(first, "sentPending").path("lastActivityAt"), BASE_TIME.plusHours(1));
+            for (JsonNode item : first.path("items")) {
+                for (String excluded : List.of("prompt", "fallbackPrompt", "events", "resultText", "taskFiles")) {
+                    assertThat(item.has(excluded)).isFalse();
+                }
+            }
+
+            JsonNode second = assertSuccess(webGet(client, team.getId(),
+                    "/recent?size=4&cursor=" + first.path("nextCursor").asText()));
+            assertItems(second, "receivedCompleted", "receivedPending", "sentRejected", "sentFailed");
+            assertThat(second.path("hasNext").asBoolean()).isTrue();
+
+            JsonNode third = assertSuccess(webGet(client, team.getId(),
+                    "/recent?size=4&cursor=" + second.path("nextCursor").asText()));
+            assertItems(third, "sentCompleted", "sentInProgress");
+            assertThat(third.path("hasNext").asBoolean()).isFalse();
+            assertThat(third.path("nextCursor").isNull()).isTrue();
+        }
+    }
+
+    @Test
+    void webRecentListKeepsCursorPositionWhenActivityTimesAreEqual() throws Exception {
+        jdbc.update("update tasks set last_activity_at = ? where team_id = ?",
+                Timestamp.valueOf(BASE_TIME), team.getId());
+        try (HttpClient client = loggedInClient(owner)) {
+            JsonNode first = assertSuccess(webGet(client, team.getId(), "/recent?size=6"));
+            assertItems(first, "sameOwnerReceived", "sameOwnerSent", "selfPending",
+                    "receivedCompleted", "receivedPending", "sentRejected");
+            JsonNode second = assertSuccess(webGet(client, team.getId(),
+                    "/recent?size=6&cursor=" + first.path("nextCursor").asText()));
+            assertItems(second, "sentFailed", "sentCompleted", "sentInProgress", "sentPending");
+            assertThat(second.path("hasNext").asBoolean()).isFalse();
+        }
+    }
+
+    @Test
+    void webRecentListFiltersByStatusAndUpdatedAfter() throws Exception {
+        try (HttpClient client = loggedInClient(owner)) {
+            JsonNode pending = assertSuccess(webGet(client, team.getId(), "/recent?status=PENDING"));
+            assertItems(pending, "sameOwnerSent", "selfPending", "receivedPending", "sentPending");
+            assertThat(pending.path("hasNext").asBoolean()).isFalse();
+
+            JsonNode pendingPage = assertSuccess(webGet(client, team.getId(), "/recent?status=PENDING&size=3"));
+            assertItems(pendingPage, "sameOwnerSent", "selfPending", "receivedPending");
+            assertItems(assertSuccess(webGet(client, team.getId(),
+                    "/recent?status=PENDING&size=3&cursor=" + pendingPage.path("nextCursor").asText())), "sentPending");
+
+            // 변경분 조회는 기준 시각보다 10초 앞에서부터 겹쳐 읽는다.
+            JsonNode changed = assertSuccess(webGet(client, team.getId(),
+                    "/recent?updatedAfter=" + BASE_TIME.plusMinutes(8).plusSeconds(30)));
+            assertItems(changed, "sameOwnerReceived");
+            JsonNode overlapped = assertSuccess(webGet(client, team.getId(),
+                    "/recent?updatedAfter=" + BASE_TIME.plusMinutes(8).plusSeconds(5)));
+            assertItems(overlapped, "sameOwnerReceived", "sameOwnerSent");
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"status=UNKNOWN", "size=0", "size=101", "size=abc", "cursor=abc",
+            "cursor=2026-01-01T09:00_x", "cursor=wrong_1", "updatedAfter=abc",
+            "cursor=2026-01-01T09:00_1&updatedAfter=2026-01-01T09:00"})
+    void webRecentListRejectsInvalidQueryParameters(String query) throws Exception {
+        try (HttpClient client = loggedInClient(owner)) {
+            assertError(webGet(client, team.getId(), "/recent?" + query), 400, "VALIDATION_FAILED");
+        }
+    }
+
+    @Test
+    void webTaskCountsReturnEveryStatusAndRequireMembership() throws Exception {
+        try (HttpClient client = loggedInClient(owner)) {
+            JsonNode counts = assertSuccess(webGet(client, team.getId(), "/counts"));
+            assertThat(counts.path("total").asLong()).isEqualTo(10);
+            assertThat(counts.path("byStatus").path("PENDING").asLong()).isEqualTo(4);
+            assertThat(counts.path("byStatus").path("IN_PROGRESS").asLong()).isEqualTo(1);
+            assertThat(counts.path("byStatus").path("COMPLETED").asLong()).isEqualTo(2);
+            assertThat(counts.path("byStatus").path("FAILED").asLong()).isEqualTo(2);
+            assertThat(counts.path("byStatus").path("REJECTED").asLong()).isEqualTo(1);
+        }
+        try (HttpClient client = loggedInClient(outsider)) {
+            assertError(webGet(client, team.getId(), "/counts"), 403, "ACCESS_DENIED");
+            assertError(webGet(client, team.getId(), "/recent"), 403, "ACCESS_DENIED");
+            JsonNode ownTeam = assertSuccess(webGet(client, otherTeam.getId(), "/counts"));
+            assertThat(ownTeam.path("total").asLong()).isEqualTo(1);
+            assertThat(ownTeam.path("byStatus").path("COMPLETED").asLong()).isZero();
+        }
+        assertError(get(webListPath(team.getId()) + "/recent", null), 401, "AUTHENTICATION_REQUIRED");
+        assertError(get(webListPath(team.getId()) + "/counts", null), 401, "AUTHENTICATION_REQUIRED");
+    }
+
     private HttpClient loggedInClient(User user) throws Exception {
         HttpClient client = HttpClient.newBuilder()
                 .cookieHandler(new CookieManager(null, CookiePolicy.ACCEPT_ALL)).build();
@@ -1991,8 +2090,8 @@ class TaskQueryIntegrationTest extends AbstractIntegrationTest {
                 ? null : Timestamp.valueOf(createdAt.plusSeconds(10));
         Timestamp completedAt = task.getCompletedAt() == null
                 ? null : Timestamp.valueOf(createdAt.plusSeconds(20));
-        jdbc.update("update tasks set created_at = ?, started_at = ?, completed_at = ? where id = ?",
-                Timestamp.valueOf(createdAt), startedAt, completedAt, task.getId());
+        jdbc.update("update tasks set created_at = ?, last_activity_at = ?, started_at = ?, completed_at = ? where id = ?",
+                Timestamp.valueOf(createdAt), Timestamp.valueOf(createdAt), startedAt, completedAt, task.getId());
         taskIds.put(label, task.getId());
     }
 

@@ -84,7 +84,11 @@ class GitDataMigrationIntegrationTest extends AbstractIntegrationTest {
         previousAgent.forEach((key, value) -> assertThat(agent.get(key)).as(key).isEqualTo(value));
         assertThat(agent.get("part")).isEqualTo("OTHER");
         assertThat(db.queryForObject("select roles::text from agents where id = ?", String.class, agentId)).isEqualTo("[]");
-        assertThat(db.queryForMap("select * from tasks where id = ?", taskId)).isEqualTo(previousTask);
+        Map<String, Object> task = db.queryForMap("select * from tasks where id = ?", taskId);
+        previousTask.forEach((key, value) -> assertThat(task.get(key)).as(key).isEqualTo(value));
+        // 이벤트가 없는 기존 작업의 최근 활동 시각 = 생성 시각
+        assertThat(task.get("last_activity_at")).isEqualTo(task.get("created_at"));
+        assertThat(task).hasSize(previousTask.size() + 1);
         for (String table : List.of("user_git_settings", "team_repositories", "repository_commits", "commit_files",
                 "working_files", "file_dependencies")) {
             assertThat(db.queryForObject("select count(*) from " + table, Long.class)).as(table).isZero();

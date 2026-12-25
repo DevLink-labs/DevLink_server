@@ -8,6 +8,12 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.function.Function;
 import com.devlink.server.domain.UserPrincipal;
 import com.devlink.server.dto.task.WebTaskListRequest;
+import com.devlink.server.dto.task.WebTaskCountResponse;
+import com.devlink.server.dto.task.WebTaskRecentRequest;
+import com.devlink.server.dto.task.WebTaskRecentResponse;
+import com.devlink.server.repository.TaskRepository.TaskListRow;
+import java.time.format.DateTimeParseException;
+import java.util.EnumMap;
 import com.devlink.server.dto.task.TaskEventListResponse;
 import com.devlink.server.dto.task.TaskFileResponse;
 import com.devlink.server.common.BusinessException;
@@ -61,7 +67,13 @@ public class TaskQueryService {
 	private final TaskEventRepository taskEventRepository;
 	private final TeamAuthorizationService teamAuthorizationService;
 	private final ObjectMapper objectMapper;
-	
+
+	// 커서와 updatedAfter가 없을 때 쓰는 경계값. 조회 쿼리를 한 형태로 유지하기 위함이다.
+	private static final LocalDateTime FIRST_PAGE_CURSOR_AT = LocalDateTime.of(9999, 12, 31, 23, 59, 59);
+	private static final LocalDateTime NO_ACTIVITY_LOWER_BOUND = LocalDateTime.of(1970, 1, 1, 0, 0);
+	// 먼저 시작한 트랜잭션이 늦게 커밋되면 더 이른 활동 시각이 뒤늦게 보일 수 있어 변경분 조회 범위를 조금 겹친다.
+	private static final long UPDATED_AFTER_OVERLAP_SECONDS = 10;
+
 	@Transactional(readOnly = true)
 	public WebTaskHistoryResponse getWebTaskHistory(
 			Long teamId,
@@ -194,7 +206,7 @@ public class TaskQueryService {
 				task.getId(),
 				task.getTeamId(),
 				teamName,
-				resolveWebTaskSummary(task),
+				resolveWebTaskSummary(task.getTaskSummary(), task.getPrompt()),
 				new TaskAgentResponse(
 						requesterAgent.getId(),
 						requesterAgent.getName())
@@ -212,15 +224,12 @@ public class TaskQueryService {
 				); 
 	}
 	
-	private String resolveWebTaskSummary(Task task) {
-		String summary = task.getTaskSummary();
-		
+	private String resolveWebTaskSummary(String summary, String prompt) {
 		//저장된 요약 우선 사용
 		if(summary != null && !summary.isBlank()) {
 			return summary;
 		}
-		String prompt = task.getPrompt();
-		
+
 		if(prompt == null || prompt.isBlank()) {
 			return null;
 		}
@@ -260,7 +269,110 @@ public class TaskQueryService {
 		Page<Task> taskPage = taskRepository.findTeamTasks(teamId, request.status(), pageable);
 		
 		
-		return toListResponse(taskPage, this::resolveWebTaskSummary);
+		return toListResponse(taskPage,
+				task -> resolveWebTaskSummary(task.getTaskSummary(), task.getPrompt()));
+	}
+
+	@Transactional(readOnly = true)
+	public WebTaskRecentResponse getRecentWebTasks(
+			Long teamId,
+			UserPrincipal user,
+			WebTaskRecentRequest request) {
+		if(user == null) {
+			throw new BusinessException(ErrorCode.AUTHENTICATION_REQUIRED);
+		}
+		if(request.cursor() != null && request.updatedAfter() != null) {
+			throw new BusinessException(ErrorCode.VALIDATION_FAILED);
+		}
+
+		LocalDateTime cursorAt = FIRST_PAGE_CURSOR_AT;
+		Long cursorId = Long.MAX_VALUE;
+		LocalDateTime after = NO_ACTIVITY_LOWER_BOUND;
+		try {
+			if(request.cursor() != null) {
+				// 커서 형식: {최근 활동 시각}_{작업 ID}
+				int separator = request.cursor().lastIndexOf('_');
+				if(separator < 0) {
+					throw new BusinessException(ErrorCode.VALIDATION_FAILED);
+				}
+				cursorAt = LocalDateTime.parse(request.cursor().substring(0, separator));
+				cursorId = Long.valueOf(request.cursor().substring(separator + 1));
+			}
+			if(request.updatedAfter() != null) {
+				after = LocalDateTime.parse(request.updatedAfter())
+						.minusSeconds(UPDATED_AFTER_OVERLAP_SECONDS);
+			}
+		}catch(DateTimeParseException | NumberFormatException e) {
+			throw new BusinessException(ErrorCode.VALIDATION_FAILED);
+		}
+
+		teamAuthorizationService.requireTeamMember(user.userId(), teamId);
+
+		int size = request.size();
+		// 한 건 더 읽어 다음 페이지 유무만 판단한다. 전체 개수는 세지 않는다.
+		Pageable pageable = PageRequest.of(0, size + 1);
+		List<TaskListRow> fetched = request.status() == null
+				? taskRepository.findRecentTeamTasks(teamId, after, cursorAt, cursorId, pageable)
+				: taskRepository.findRecentTeamTasksByStatus(teamId, request.status(), after, cursorAt, cursorId, pageable);
+
+		boolean hasNext = fetched.size() > size;
+		List<TaskListRow> rows = fetched.subList(0, Math.min(size, fetched.size()));
+
+		Set<Long> agentIds = new HashSet<>();
+		for(TaskListRow row : rows) {
+			agentIds.add(row.getRequesterAgentId());
+			agentIds.add(row.getReceiverAgentId());
+		}
+		Map<Long,Agent> agentsById = new HashMap<>();
+		for(Agent agent : agentRepository.findAllById(agentIds)) {
+			agentsById.put(agent.getId(), agent);
+		}
+
+		List<TaskListItemResponse> items = new ArrayList<>();
+		for(TaskListRow row : rows) {
+			Agent requesterAgent = agentsById.get(row.getRequesterAgentId());
+			Agent receiverAgent = agentsById.get(row.getReceiverAgentId());
+			if(requesterAgent == null || receiverAgent == null) {
+				throw new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR);
+			}
+			items.add(new TaskListItemResponse(
+					row.getId(),
+					row.getTeamId(),
+					resolveWebTaskSummary(row.getTaskSummary(), row.getFallbackPrompt()),
+					new TaskAgentResponse(requesterAgent.getId(), requesterAgent.getName()),
+					new TaskAgentResponse(receiverAgent.getId(), receiverAgent.getName()),
+					row.getStatus(),
+					row.getCreatedAt(),
+					row.getStartedAt(),
+					row.getCompletedAt(),
+					row.getLastActivityAt()));
+		}
+
+		String nextCursor = null;
+		if(hasNext) {
+			TaskListRow last = rows.getLast();
+			nextCursor = last.getLastActivityAt() + "_" + last.getId();
+		}
+		return new WebTaskRecentResponse(items, nextCursor, hasNext);
+	}
+
+	@Transactional(readOnly = true)
+	public WebTaskCountResponse getWebTaskCounts(Long teamId, UserPrincipal user) {
+		if(user == null) {
+			throw new BusinessException(ErrorCode.AUTHENTICATION_REQUIRED);
+		}
+		teamAuthorizationService.requireTeamMember(user.userId(), teamId);
+
+		Map<TaskStatus, Long> byStatus = new EnumMap<>(TaskStatus.class);
+		for(TaskStatus status : TaskStatus.values()) {
+			byStatus.put(status, 0L);
+		}
+		long total = 0;
+		for(var count : taskRepository.countTeamTasksByStatus(teamId)) {
+			byStatus.put(count.getStatus(), count.getTotal());
+			total += count.getTotal();
+		}
+		return new WebTaskCountResponse(total, byStatus);
 	}
 	
 	@Transactional(readOnly = true)

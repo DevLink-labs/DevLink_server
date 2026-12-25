@@ -120,6 +120,8 @@ class TaskMessageIntegrationTest extends AbstractIntegrationTest {
         assertThat(after.getVersion()).isEqualTo(before.getVersion());
         assertThat(after.getStartedAt()).isEqualTo(before.getStartedAt());
         assertThat(after.getCompletedAt()).isEqualTo(before.getCompletedAt());
+        // 질문·답변은 version을 올리지 않고 최근 활동 시각만 갱신한다.
+        assertThat(after.getLastActivityAt()).isAfter(before.getLastActivityAt());
     }
 
     @Test

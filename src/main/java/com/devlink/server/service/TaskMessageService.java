@@ -93,6 +93,8 @@ public class TaskMessageService {
         }
         TaskEvent event = events.saveAndFlush(
                 TaskEvent.of(taskId, type, message, authorId, questionEventId, requestKey));
+        // 목록 정렬용 최근 활동 시각만 갱신한다. 작업의 version은 바뀌지 않는다.
+        tasks.touchLastActivity(taskId, event.activityAt());
         Long receiverId = requester ? task.getReceiverAgentId() : task.getRequesterAgentId();
         outbox.enqueue(event, receiverId);
         // 팀 Context 갱신 신호도 같은 트랜잭션에 남긴다.

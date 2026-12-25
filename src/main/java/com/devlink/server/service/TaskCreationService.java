@@ -206,6 +206,7 @@ public class TaskCreationService {
                 agentId, userId, request.receiverAgentId(), request.prompt(), taskSummary));
         // 3-2. TaskEvent(생성 이력) 저장
         TaskEvent created = taskEventRepository.save(TaskEvent.of(task.getId(), TaskEventType.CREATED, null));
+        taskRepository.touchLastActivity(task.getId(), created.activityAt());
         // 3-3. 팀 Context 갱신 신호를 같은 트랜잭션에 저장 (실패 시 작업 생성도 롤백)
         teamContextOutbox.enqueue(task, created);
         return new Creation(task, false);

@@ -1,6 +1,7 @@
 package com.devlink.server.domain.taskevent;
 
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import jakarta.persistence.*;
@@ -75,11 +76,19 @@ public class TaskEvent {
         return entity;
     }
 
+    /** 작업의 최근 활동 시각으로 쓸 값. 질문·답변은 UTC로 저장되므로 Task 시각과 같은 서버 시간대로 바꾼다. */
+    public LocalDateTime activityAt() {
+        return eventType == TaskEventType.QUESTION || eventType == TaskEventType.ANSWER
+                ? createdAt.atOffset(ZoneOffset.UTC).atZoneSameInstant(ZoneId.systemDefault()).toLocalDateTime()
+                : createdAt;
+    }
+
     @PrePersist
     private void initializeTimestamp() {
-        this.createdAt = eventType == TaskEventType.QUESTION || eventType == TaskEventType.ANSWER
-                ? LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MILLIS)
-                : LocalDateTime.now();
+        // 컬럼 정밀도(TIMESTAMP(3))에 맞춰 잘라 저장값과 메모리 값을 같게 유지한다. (activityAt이 저장된 시각과 일치해야 함)
+        this.createdAt = (eventType == TaskEventType.QUESTION || eventType == TaskEventType.ANSWER
+                ? LocalDateTime.now(ZoneOffset.UTC)
+                : LocalDateTime.now()).truncatedTo(ChronoUnit.MILLIS);
     }
 
     private static void requireValue(Object value, String field) {
