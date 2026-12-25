@@ -9,6 +9,7 @@ import com.devlink.server.realtime.WebEventEntityListener.TaskChanged;
 import jakarta.annotation.PreDestroy;
 import jakarta.servlet.http.HttpSession;
 import java.io.IOException;
+import java.time.Duration;
 import java.util.Comparator;
 import java.util.Map;
 import java.util.UUID;
@@ -29,18 +30,34 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 @Service
 public class WebEventStreamService {
+    private static final Duration MAX_STREAM_LIFETIME = Duration.ofMinutes(30);
+
     private final Map<UUID, Connection> connections = new ConcurrentHashMap<>();
     private final WebEventQueryService queries;
     private final Executor executor;
     private final int maxConnections;
+    private final long streamLifetimeMs;
 
     public WebEventStreamService(WebEventQueryService queries,
             @Qualifier("webEventExecutor") Executor executor,
-            @Value("${devlink.web-events.max-connections-per-user:6}") int maxConnections) {
+            @Value("${devlink.web-events.max-connections-per-user:6}") int maxConnections,
+            @Value("${server.servlet.session.timeout:30m}") Duration sessionTimeout) {
         if (maxConnections < 1) throw new IllegalArgumentException("max connections must be positive");
         this.queries = queries;
         this.executor = executor;
         this.maxConnections = maxConnections;
+        this.streamLifetimeMs = streamLifetime(sessionTimeout).toMillis();
+    }
+
+    // 열려 있는 SSE 연결은 세션 사용으로 계산되지 않음
+    // 세션 유휴 만료의 절반마다 연결을 끝내 브라우저의 재연결 요청이 세션을 갱신하게 함
+    static Duration streamLifetime(Duration sessionTimeout) {
+        // 0 이하는 세션 만료 없음
+        if (sessionTimeout == null || sessionTimeout.isZero() || sessionTimeout.isNegative()) {
+            return MAX_STREAM_LIFETIME;
+        }
+        Duration half = sessionTimeout.dividedBy(2);
+        return half.compareTo(MAX_STREAM_LIFETIME) < 0 ? half : MAX_STREAM_LIFETIME;
     }
 
     public synchronized SseEmitter subscribe(UserPrincipal user, HttpSession session) {
@@ -68,7 +85,7 @@ public class WebEventStreamService {
     }
 
     SseEmitter createEmitter() {
-        return new SseEmitter(30 * 60_000L);
+        return new SseEmitter(streamLifetimeMs);
     }
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
